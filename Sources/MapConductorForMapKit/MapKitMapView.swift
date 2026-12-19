@@ -177,7 +177,7 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
         // Shared per-map collector model (parity with React/Android) for the
         // simple overlays. Markers keep their specialized path (info bubble +
         // tiling + strategy), so the marker collector is intentionally unused.
-        private var overlayScope: MapOverlayScope?
+        private var binder: MapViewBinder?
 
         private var isRegionChanging = false
         private var cameraObserver: NSKeyValueObservation?
@@ -317,16 +317,17 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
             controller.registerOverlayController(rasterLayerController)
             controller.clearOverlaysHandler = { [weak self] in await self?.clearOverlays() }
 
-            let overlayScope = MapOverlayScope()
-            self.overlayScope = overlayScope
-            bindOverlayCollector(overlayScope.circleCollector, to: circleController)
-            bindOverlayCollector(overlayScope.polylineCollector, to: polylineController)
-            bindOverlayCollector(overlayScope.polygonCollector, to: polygonController)
-            bindOverlayCollector(overlayScope.rasterLayerCollector, to: rasterLayerController)
-            bindOverlayCollector(overlayScope.groundImageCollector, to: groundImageController)
-
+            let binder = MapViewBinder()
+            self.binder = binder
             // Observe camera changes to detect tilt and bearing updates
             // This captures changes that regionDidChange might miss
+            binder.bindOverlays(
+                circles: OverlaySink(circleController),
+                polylines: OverlaySink(polylineController),
+                polygons: OverlaySink(polygonController),
+                groundImages: OverlaySink(groundImageController),
+                rasterLayers: OverlaySink(rasterLayerController)
+            )
             cameraObserver = mapView.observe(\.camera, options: [.old, .new]) { [weak self] observedMapView, change in
                 guard let self = self else { return }
                 // Check if camera actually changed (not just the same notification)
@@ -389,8 +390,8 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
             rasterLayerController = nil
             groundImageController?.unbind()
             groundImageController = nil
-            overlayScope?.clear()
-            overlayScope = nil
+            binder?.unbindOverlays()
+            binder = nil
 
             strategyMarkerIcons.removeAll()
             strategyManager.clear()
@@ -410,13 +411,11 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
             // 描き直し）が走り、門番が意味を失う。アイコンは `mapView(_:viewFor:)` が
             // その場で state から引き、追加直後の state はコントローラが同期的に持っている。
             markerController?.tilingOptions = content.markerTilingOptions
-            markerController?.syncMarkers(content.markers)
-            overlayScope?.circleCollector.sync(content.circles.map { $0.state })
-            overlayScope?.polylineCollector.sync(content.polylines.map { $0.state })
-            overlayScope?.polygonCollector.sync(content.polygons.map { $0.state })
+            let hostContent = binder?.apply(content)
+            markerController?.syncMarkers(hostContent?.markers ?? content.markers)
             polygonController?.tiler?.refreshIfServerMoved()
-            if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { overlayScope?.polylineCollector.flush() }
-            if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { overlayScope?.circleCollector.flush() }
+            if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { binder?.scope.polylineCollector.flush() }
+            if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { binder?.scope.circleCollector.flush() }
             polylineController?.tiler?.refreshIfServerMoved()
             circleController?.tiler?.refreshIfServerMoved()
             for handler in content.polygonSyncHandlers {
@@ -425,8 +424,6 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
                     await hullController?.add(data: states)
                 }
             }
-            overlayScope?.rasterLayerCollector.sync(content.rasterLayers.map { $0.state })
-            overlayScope?.groundImageCollector.sync(content.groundImages.map { $0.state })
         }
 
         // MARK: - MKMapViewDelegate
