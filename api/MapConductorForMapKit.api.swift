@@ -12,19 +12,19 @@ import _Concurrency
 import _MapKit_SwiftUI
 import _StringProcessing
 import _SwiftConcurrencyShims
-extension MapConductorCore::MapCameraPosition {
+extension MapConductorFoundation::MapCameraPosition {
   final public func toMKMapCamera(on mapView: MapKit::MKMapView? = nil) -> MapKit::MKMapCamera
 }
 extension MapKit::MKMapView {
-  @_Concurrency::MainActor @preconcurrency public func toMapCameraPosition(logicalTiltHint: Swift::Double? = nil, visibleRegion: MapConductorCore::VisibleRegion? = nil) -> MapConductorCore::MapCameraPosition
+  @_Concurrency::MainActor @preconcurrency public func toMapCameraPosition(logicalTiltHint: Swift::Double? = nil, visibleRegion: MapConductorFoundation::VisibleRegion? = nil) -> MapConductorFoundation::MapCameraPosition
 }
-public protocol MapKitMapDesignTypeProtocol : MapConductorCore::MapDesignTypeProtocol where Self.Identifier == MapKit::MKMapType {
+public protocol MapKitMapDesignTypeProtocol : MapConductorFoundation::MapDesignTypeProtocol where Self.Identifier == MapKit::MKMapType {
 }
 public typealias MapKitMapDesignType = any MapConductorForMapKit::MapKitMapDesignTypeProtocol
 public struct MapKitMapDesign : MapConductorForMapKit::MapKitMapDesignTypeProtocol, Swift::Hashable {
   public let id: MapKit::MKMapType
-  public let attributionRules: [MapConductorCore::AttributionRule]
-  public init(id: MapKit::MKMapType, attributionRules: [MapConductorCore::AttributionRule] = [])
+  public let attributionRules: [MapConductorFoundation::AttributionRule]
+  public init(id: MapKit::MKMapType, attributionRules: [MapConductorFoundation::AttributionRule] = [])
   public func getValue() -> MapKit::MKMapType
   public static let Standard: MapConductorForMapKit::MapKitMapDesign
   public static let Satellite: MapConductorForMapKit::MapKitMapDesign
@@ -42,7 +42,7 @@ public struct MapKitMapDesign : MapConductorForMapKit::MapKitMapDesignTypeProtoc
   }
 }
 @_Concurrency::MainActor @preconcurrency public struct MapKitMapView : SwiftUICore::View {
-  @_Concurrency::MainActor @preconcurrency public init(state: MapConductorForMapKit::MapKitViewState, cameraRestriction: MapConductorCore::CameraRestriction? = nil, onMapLoaded: MapConductorCore::OnMapLoadedHandler<MapConductorForMapKit::MapKitViewState>? = nil, onMapClick: MapConductorCore::OnMapEventHandler? = nil, onMapLongClick: MapConductorCore::OnMapEventHandler? = nil, onCameraMoveStart: MapConductorCore::OnCameraMoveHandler? = nil, onCameraMove: MapConductorCore::OnCameraMoveHandler? = nil, onCameraMoveEnd: MapConductorCore::OnCameraMoveHandler? = nil, sdkInitialize: (() -> Swift::Void)? = nil, style: (any MapConductorCore::MapViewStyle)? = nil, onStyleDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, @MapConductorCore::MapViewContentBuilder content: @escaping () -> MapConductorCore::MapViewContent = { MapViewContent() })
+  @_Concurrency::MainActor @preconcurrency public init(state: MapConductorForMapKit::MapKitViewState, cameraRestriction: MapConductorFoundation::CameraRestriction? = nil, onMapLoaded: MapConductorFoundation::OnMapLoadedHandler<MapConductorForMapKit::MapKitViewState>? = nil, onMapClick: MapConductorFoundation::OnMapEventHandler? = nil, onMapLongClick: MapConductorFoundation::OnMapEventHandler? = nil, onCameraMoveStart: MapConductorFoundation::OnCameraMoveHandler? = nil, onCameraMove: MapConductorFoundation::OnCameraMoveHandler? = nil, onCameraMoveEnd: MapConductorFoundation::OnCameraMoveHandler? = nil, sdkInitialize: (() -> Swift::Void)? = nil, style: (any MapConductorFoundation::MapViewStyle)? = nil, onStyleDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, @MapConductorSwiftUI::MapViewContentBuilder content: @escaping () -> MapConductorSwiftUI::MapViewContent = { MapViewContent() })
   @_Concurrency::MainActor @preconcurrency public var body: some SwiftUICore::View {
     get
   }
@@ -52,7 +52,7 @@ public typealias MapKitActualMarker = MapKit::MKPointAnnotation
 public typealias MapKitActualPolyline = MapKit::MKPolyline
 public typealias MapKitActualCircle = MapKit::MKCircle
 public typealias MapKitActualPolygon = MapKit::MKPolygon
-final public class MapKitViewState : MapConductorCore::MapViewState<MapConductorForMapKit::MapKitMapDesignType> {
+final public class MapKitViewState : MapConductorFoundation::MapViewState<MapConductorForMapKit::MapKitMapDesignType> {
   final public var mapViewHolder: MapConductorForMapKit::MapKitViewHolder? {
     get
   }
@@ -60,20 +60,20 @@ final public class MapKitViewState : MapConductorCore::MapViewState<MapConductor
     get
     set
   }
-  public init(id: Swift::String, mapDesignType: MapConductorForMapKit::MapKitMapDesignType = MapKitMapDesign.Standard, cameraPosition: MapConductorCore::MapCameraPosition = .Default, uiSettings: MapConductorCore::MapUISettings = MapUISettings())
-  convenience public init(mapDesignType: MapConductorForMapKit::MapKitMapDesignType = MapKitMapDesign.Standard, cameraPosition: MapConductorCore::MapCameraPosition = .Default, uiSettings: MapConductorCore::MapUISettings = MapUISettings())
-  override final public func getMapViewHolder() -> MapConductorCore::AnyMapViewHolder?
+  public init(id: Swift::String, mapDesignType: MapConductorForMapKit::MapKitMapDesignType = MapKitMapDesign.Standard, cameraPosition: MapConductorFoundation::MapCameraPosition = .Default, uiSettings: MapConductorFoundation::MapUISettings = MapUISettings())
+  convenience public init(mapDesignType: MapConductorForMapKit::MapKitMapDesignType = MapKitMapDesign.Standard, cameraPosition: MapConductorFoundation::MapCameraPosition = .Default, uiSettings: MapConductorFoundation::MapUISettings = MapUISettings())
+  override final public func getMapViewHolder() -> MapConductorFoundation::AnyMapViewHolder?
   @objc deinit
 }
-public class MapKitZoomAltitudeConverter : MapConductorCore::WebMercatorZoomAltitudeConverter {
+public class MapKitZoomAltitudeConverter : MapConductorFoundation::WebMercatorZoomAltitudeConverter {
   public init(zoom0Altitude: Swift::Double = AbstractZoomAltitudeConverter.defaultZoom0Altitude)
   @objc deinit
 }
-@_hasMissingDesignatedInitializers final public class MapKitViewHolder : MapConductorCore::MapViewHolderProtocol {
+@_hasMissingDesignatedInitializers final public class MapKitViewHolder : MapConductorFoundation::MapViewHolderProtocol {
   final public let mapView: MapKit::MKMapView
   final public let map: MapKit::MKMapView
-  final public func toScreenOffset(position: any MapConductorCore::GeoPointProtocol) -> CoreFoundation::CGPoint?
-  final public func fromScreenOffsetSync(offset: CoreFoundation::CGPoint) -> MapConductorCore::GeoPoint?
+  final public func toScreenOffset(position: any MapConductorFoundation::GeoPointProtocol) -> CoreFoundation::CGPoint?
+  final public func fromScreenOffsetSync(offset: CoreFoundation::CGPoint) -> MapConductorFoundation::GeoPoint?
   public typealias ActualMap = MapKit::MKMapView
   public typealias ActualMapView = MapKit::MKMapView
   @objc deinit
