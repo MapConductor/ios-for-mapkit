@@ -84,7 +84,7 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
         Coordinator(state: state, handlers: handlers)
     }
 
-    func makeUIView(context: Context) -> MKMapView {
+    func makeUIView(context: Context) -> MapHostView<MKMapView> {
         if let sdkInitialize = handlers.sdkInitialize {
             Coordinator.runOnce(sdkInitialize)
         }
@@ -112,17 +112,19 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
         longPressGesture.cancelsTouchesInView = false
         mapView.addGestureRecognizer(longPressGesture)
 
-        context.coordinator.attachInfoBubbleContainer(to: mapView)
+        // The bubbles go over the map as a sibling, not inside it: see MapHostView.
+        let host = MapHostView(map: mapView, coordinator: context.coordinator)
         context.coordinator.mapView = mapView
         context.coordinator.bind(state: state, mapView: mapView)
         context.coordinator.applyCameraRestriction(cameraRestriction)
         MCLog.map("MapKitMapView.makeUIView updateContent markers=\(content.markers.count) bubbles=\(content.infoBubbles.count)")
         context.coordinator.updateContent(content)
         context.coordinator.updateInfoBubbleLayouts()
-        return mapView
+        return host
     }
 
-    func updateUIView(_ uiView: MKMapView, context: Context) {
+    func updateUIView(_ host: MapHostView<MKMapView>, context: Context) {
+        let uiView = host.map
         // Every evaluation of the app's `body` lands here; most calls do
         // nothing. See `MapViewStyleHost.apply`.
         context.coordinator.applyStyle(style, onDiagnostics: onStyleDiagnostics)
@@ -144,10 +146,10 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
         context.coordinator.updateInfoBubbleLayouts()
     }
 
-    static func dismantleUIView(_ uiView: MKMapView, coordinator: Coordinator) {
+    static func dismantleUIView(_ host: MapHostView<MKMapView>, coordinator: Coordinator) {
         coordinator.disposeStyle()
         coordinator.unbind()
-        uiView.delegate = nil
+        host.map.delegate = nil
     }
 
     private func altitudeFromZoom(_ zoom: Double, latitude: Double) -> CLLocationDistance {
