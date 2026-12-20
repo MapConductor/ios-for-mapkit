@@ -168,6 +168,7 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
         }
         private var markerController: MapKitMarkerController?
         private var infoBubbleCoordinator: InfoBubbleOverlayCoordinator?
+        private var markerAnimationCoordinator: MarkerAnimationOverlayCoordinator?
         private var circleController: MapKitCircleController?
         private var polylineController: MapKitPolylineController?
         private var polygonController: MapKitPolygonController?
@@ -227,7 +228,7 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
             }
             self.markerController = markerController
 
-            self.infoBubbleCoordinator = InfoBubbleOverlayCoordinator(
+            let infoBubbleCoordinator = InfoBubbleOverlayCoordinator(
                 container: infoBubbleContainer,
                 project: { [weak self] point in
                     guard let mapView = self?.mapView else { return nil }
@@ -243,19 +244,7 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
                     return MarkerIconMetrics(size: icon.size, anchor: icon.anchor, infoAnchor: icon.infoAnchor)
                 }
             )
-
-            // Screen-space marker animation layer: shares the info-bubble
-            // container (inserted below the bubbles) and the map projection.
-            markerController.renderer.animationOverlay = MarkerAnimationOverlayCoordinator(
-                container: infoBubbleContainer,
-                project: { [weak self] point in
-                    guard let mapView = self?.mapView else { return nil }
-                    let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
-                    let p = mapView.convert(coordinate, toPointTo: mapView)
-                    return (p.x.isFinite && p.y.isFinite) ? p : nil
-                },
-                projectionGate: screenProjectionGate(feature: "marker animation overlay")
-            )
+            self.infoBubbleCoordinator = infoBubbleCoordinator
 
             let circleController = MapKitCircleController(mapView: mapView)
             self.circleController = circleController
@@ -319,15 +308,31 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
 
             let binder = MapViewBinder()
             self.binder = binder
-            // Observe camera changes to detect tilt and bearing updates
-            // This captures changes that regionDidChange might miss
+            // Screen-space marker animation layer: shares the info-bubble
+            // container (inserted below the bubbles) and the map projection.
+            markerAnimationCoordinator = MarkerAnimationOverlayCoordinator(
+                container: infoBubbleContainer,
+                project: { [weak self] point in
+                    guard let mapView = self?.mapView else { return nil }
+                    let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+                    let p = mapView.convert(coordinate, toPointTo: mapView)
+                    return (p.x.isFinite && p.y.isFinite) ? p : nil
+                },
+                projectionGate: screenProjectionGate(feature: "marker animation overlay"),
+                store: binder.scope.markerAnimations
+            )
             binder.bindOverlays(
+                markers: OverlaySink(markerController),
                 circles: OverlaySink(circleController),
                 polylines: OverlaySink(polylineController),
                 polygons: OverlaySink(polygonController),
                 groundImages: OverlaySink(groundImageController),
-                rasterLayers: OverlaySink(rasterLayerController)
+                rasterLayers: OverlaySink(rasterLayerController),
+                infoBubbles: infoBubbleCoordinator,
+                markerAnimations: { [weak markerController] in markerController?.renderer.animationOverlay = $0 }
             )
+            // Observe camera changes to detect tilt and bearing updates
+            // This captures changes that regionDidChange might miss
             cameraObserver = mapView.observe(\.camera, options: [.old, .new]) { [weak self] observedMapView, change in
                 guard let self = self else { return }
                 // Check if camera actually changed (not just the same notification)
@@ -373,11 +378,13 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
             state.setMapViewHolder(nil)
             controller = nil
             markerController?.unbind()
-            markerController?.renderer.animationOverlay?.unbind()
-            markerController?.renderer.animationOverlay = nil
-            markerController = nil
-            infoBubbleCoordinator?.unbind()
+            // Finishes the running marker animations and takes the bubbles off.
+            binder?.unbindOverlays()
+            binder = nil
+            markerAnimationCoordinator?.unbind()
+            markerAnimationCoordinator = nil
             infoBubbleCoordinator = nil
+            markerController = nil
             circleController?.unbind()
             circleController = nil
             polylineController?.unbind()
@@ -390,8 +397,6 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
             rasterLayerController = nil
             groundImageController?.unbind()
             groundImageController = nil
-            binder?.unbindOverlays()
-            binder = nil
 
             strategyMarkerIcons.removeAll()
             strategyManager.clear()
@@ -403,19 +408,18 @@ private struct MapKitMapViewRepresentable: UIViewRepresentable {
                 polylineController?.setCurrentCameraPosition(currentCameraPosition(from: mapView))
                 circleController?.setCurrentCameraPosition(currentCameraPosition(from: mapView))
             }
-            infoBubbleCoordinator?.syncInfoBubbles(content.infoBubbles)
 
-            // マーカーは門番（MarkerListIdentity、syncMarkers の入口）を通るものだけを触る。
+            // マーカーは門番（MarkerListIdentity、binder の apply の入口）を通るものだけを触る。
             // ここで全マーカーのアイコンや辞書を作ると、同じ一覧の再送でも body の評価ごとに
             // 14.4 万本ぶん（@Published の icon の読み出しと、アイコンを持たないマーカーの
             // 描き直し）が走り、門番が意味を失う。アイコンは `mapView(_:viewFor:)` が
             // その場で state から引き、追加直後の state はコントローラが同期的に持っている。
-            markerController?.tilingOptions = content.markerTilingOptions
-            let hostContent = binder?.apply(content)
-            markerController?.syncMarkers(hostContent?.markers ?? content.markers)
+            binder?.apply(content)
+            markerController?.tilingOptions = binder?.scope.markerTilingOptions ?? .Default
+            markerController?.refreshTilesIfServerMoved()
             polygonController?.tiler?.refreshIfServerMoved()
-            if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { binder?.scope.polylineCollector.flush() }
-            if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { binder?.scope.circleCollector.flush() }
+            if polylineController?.tiler?.setOptions(binder?.scope.polylineTilingOptions ?? .Default) == true { binder?.scope.polylineCollector.flush() }
+            if circleController?.tiler?.setOptions(binder?.scope.circleTilingOptions ?? .Default) == true { binder?.scope.circleCollector.flush() }
             polylineController?.tiler?.refreshIfServerMoved()
             circleController?.tiler?.refreshIfServerMoved()
             for handler in content.polygonSyncHandlers {

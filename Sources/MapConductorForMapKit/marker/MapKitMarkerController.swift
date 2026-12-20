@@ -1,4 +1,3 @@
-import Combine
 import CoreLocation
 import MapKit
 @_spi(MapConductorDriver) import MapConductorCore
@@ -6,9 +5,6 @@ import MapKit
 @MainActor
 final class MapKitMarkerController: AbstractMarkerController<MKPointAnnotation, MapKitMarkerRenderer> {
     private weak var mapView: MKMapView?
-
-    private var markerStatesById: [String: MarkerState] = [:]
-    private var markerSubscriptions: [String: AnyCancellable] = [:]
 
     private let onUpdateInfoBubble: (String) -> Void
 
@@ -21,92 +17,24 @@ final class MapKitMarkerController: AbstractMarkerController<MKPointAnnotation, 
         super.init(markerManager: markerManager, renderer: renderer)
     }
 
-    /// 同一一覧の再送を見抜く門番。詳細は型のコメントに。
-    private var syncIdentity = MarkerListIdentity()
-
-    func syncMarkers(_ markers: [Marker]) {
-        MCLog.marker("MapKitMarkerController.syncMarkers count=\(markers.count)")
-        // 同じ一覧の再送は入口で帰す。SwiftUI はカメラが動くたびに body を
-        // 再評価し、そのたびに全マーカーがここへ来る。なぜそれが実害か
-        // （144k 件で操作の 89% が凍った）は core の MarkerListIdentity に。
-        guard syncIdentity.shouldProcess(markers) else {
-            refreshTileLayerIfNeeded()
-            return
-        }
-        let newIds = Set(markers.map { $0.id })
-        let oldIds = Set(markerStatesById.keys)
-
-        var newStatesById: [String: MarkerState] = [:]
-        var shouldSyncList = false
-
-        for marker in markers {
-            let state = marker.state
-            if let existingState = markerStatesById[state.id], existingState !== state {
-                markerSubscriptions[state.id]?.cancel()
-                markerSubscriptions.removeValue(forKey: state.id)
-                // State instance changed: ensure controller updates entity reference.
-                shouldSyncList = true
-            }
-            newStatesById[state.id] = state
-            if !markerManager.hasEntity(state.id) {
-                shouldSyncList = true
-            }
-        }
-
-        if oldIds != newIds {
-            shouldSyncList = true
-        }
-
-        markerStatesById = newStatesById
-
-        let removedIds = oldIds.subtracting(newIds)
-        for id in removedIds {
-            markerSubscriptions[id]?.cancel()
-            markerSubscriptions.removeValue(forKey: id)
-        }
-
-        if shouldSyncList {
-            Task { [weak self] in
-                guard let self else { return }
-                MCLog.marker("MapKitMarkerController.syncMarkers -> add()")
-                await self.add(data: markers.map { $0.state })
-            }
-        } else {
-            refreshTileLayerIfNeeded()
-        }
-
-        for marker in markers {
-            subscribeToMarker(marker.state)
-            onUpdateInfoBubble(marker.id)
-        }
-    }
-
-    private func subscribeToMarker(_ state: MarkerState) {
-        guard markerSubscriptions[state.id] == nil else { return }
-        markerSubscriptions[state.id] = state.onChange { [weak self] in
-            guard let self else { return }
-            guard self.markerStatesById[state.id] != nil else { return }
-            MCLog.marker("MapKitMarkerController.onChange id=\(state.id) anim=\(String(describing: state.getAnimation()))")
-            // Update InfoBubble immediately using the latest MarkerState values.
-            // Renderer updates can be throttled/deferred, which otherwise makes the bubble lag behind rapid updates.
-            self.onUpdateInfoBubble(state.id)
-            Task { [weak self] in
-                guard let self else { return }
-                await self.update(state: state)
-                self.onUpdateInfoBubble(state.id)
-            }
-        }
+    /// The tile server may have been restarted on another port: called on
+    /// every content, as the list itself (from the scope's marker collector,
+    /// ``MapViewBinder``) only comes when it changes.
+    func refreshTilesIfServerMoved() {
+        refreshTileLayerIfNeeded()
     }
 
     func getMarkerState(for id: String) -> MarkerState? {
         markerManager.getEntity(id)?.state
     }
 
-    /// 最後に `syncMarkers` で受け取った一覧の state。`add` の Task が登録を終える前
+    /// 最後に `add(data:)` で受け取った一覧の state。登録が終わる前
     /// （MapKit は `addAnnotation` の直後にビューを求めることがある）にも引ける。
     func syncedMarkerState(for id: String) -> MarkerState? {
         markerStatesById[id]
     }
+
+    private var markerStatesById: [String: MarkerState] = [:]
 
     func getIcon(for state: MarkerState) -> BitmapIcon {
         let resolvedIcon = state.icon ?? DefaultMarkerIcon()
@@ -181,6 +109,10 @@ final class MapKitMarkerController: AbstractMarkerController<MKPointAnnotation, 
     }
 
     override func add(data: [MarkerState]) async {
+        var byId: [String: MarkerState] = [:]
+        byId.reserveCapacity(data.count)
+        for state in data { byId[state.id] = state }
+        markerStatesById = byId
         guard tilingOptions.enabled else {
             MCLog.marker("MapKitMarkerController.add tilingDisabled count=\(data.count)")
             await super.add(data: data)
@@ -283,8 +215,6 @@ final class MapKitMarkerController: AbstractMarkerController<MKPointAnnotation, 
     }
 
     func unbind() {
-        markerSubscriptions.values.forEach { $0.cancel() }
-        markerSubscriptions.removeAll()
         markerStatesById.removeAll()
         if let old = tileOverlay {
             mapView?.removeOverlay(old)

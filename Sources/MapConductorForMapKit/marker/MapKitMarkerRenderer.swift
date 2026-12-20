@@ -25,7 +25,7 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
     /// When set, drop/bounce animations run on the screen-space overlay layer
     /// (projection-independent: correct on tilted/rotated views) and the
     /// native marker stays hidden for the duration.
-    var animationOverlay: MarkerAnimationOverlayCoordinator?
+    var animationOverlay: (any MarkerAnimationOverlayHost)?
 
     var animateStartListener: OnMarkerEventHandler?
     var animateEndListener: OnMarkerEventHandler?
