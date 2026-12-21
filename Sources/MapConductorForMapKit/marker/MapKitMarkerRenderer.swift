@@ -14,6 +14,8 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
     /// 重なり順を出すときの地図の向き（``MarkerDrawOrder``）。回すとコントローラが差し替える。
     private var drawOrderFrame: MarkerDrawOrder.Frame = .northUp
     private let markerManager: MarkerManager<MKPointAnnotation>
+    /// The overlay runs of each marker's animations: the latest one shows the marker.
+    private let animationRuns = MarkerAnimationRuns()
     private var markerAnnotationViews: [String: MKAnnotationView] = [:]
     private var markerAnimationRunners: [String: MarkerAnimationRunner] = [:]
     private var deferredAnimateAttemptsById: [String: Int] = [:]
@@ -118,22 +120,28 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
                 longitude: entity.state.position.longitude
             )
             annotation.coordinate = target
-            mapView.view(for: annotation)?.alpha = 0
             animateStartListener?(entity.state)
             let icon = (entity.state.icon ?? DefaultMarkerIcon()).toBitmapIcon()
-            overlay.start(MarkerAnimationOverlayEntry(
-                id: entity.state.id,
+            let id = entity.state.id
+            animationRuns.play(
+                on: overlay,
                 state: entity.state,
                 icon: icon,
                 animation: animation,
                 duration: duration,
-                onFinished: { [weak self, weak mapView] in
-                    annotation.coordinate = target
-                    entity.state.animate(nil)
-                    mapView?.view(for: annotation)?.alpha = 1
-                    self?.animateEndListener?(entity.state)
-                }
-            ))
+                hide: { mapView.view(for: annotation)?.alpha = 0 },
+                show: { [weak self] in
+                    // The annotation registered now: the controller may have replaced it.
+                    guard let self, let current = self.markerManager.getEntity(id),
+                          let annotation = current.marker else { return }
+                    annotation.coordinate = CLLocationCoordinate2D(
+                        latitude: current.state.position.latitude,
+                        longitude: current.state.position.longitude
+                    )
+                    self.mapView?.view(for: annotation)?.alpha = 1
+                },
+                ended: { [weak self] in self?.animateEndListener?(entity.state) }
+            )
             return
         }
 
