@@ -4,9 +4,7 @@ import MapKit
 @_spi(MapConductorDriver) import MapConductorCore
 
 @MainActor
-final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrderFrameReceiver {
-    typealias ActualMarker = MKPointAnnotation
-
+final class MapKitMarkerRenderer: AbstractMarkerOverlayRenderer<MKPointAnnotation>, MarkerDrawOrderFrameReceiver {
     private static let maxConcurrentAnimations = 30
     private static let minAnimationUpdateInterval: CFTimeInterval = 1.0 / 4.0
 
@@ -14,8 +12,6 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
     /// 重なり順を出すときの地図の向き（``MarkerDrawOrder``）。回すとコントローラが差し替える。
     private var drawOrderFrame: MarkerDrawOrder.Frame = .northUp
     private let markerManager: MarkerManager<MKPointAnnotation>
-    /// The overlay runs of each marker's animations: the latest one shows the marker.
-    private let animationRuns = MarkerAnimationRuns()
     private var markerAnnotationViews: [String: MKAnnotationView] = [:]
     private var markerAnimationRunners: [String: MarkerAnimationRunner] = [:]
     private var deferredAnimateAttemptsById: [String: Int] = [:]
@@ -24,17 +20,10 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
     private var pendingChangeParams: [MarkerOverlayChangeParams<MKPointAnnotation>] = []
     private var pendingChangeTask: Task<Void, Never>?
 
-    /// When set, drop/bounce animations run on the screen-space overlay layer
-    /// (projection-independent: correct on tilted/rotated views) and the
-    /// native marker stays hidden for the duration.
-    var animationOverlay: (any MarkerAnimationOverlayHost)?
-
-    var animateStartListener: OnMarkerEventHandler?
-    var animateEndListener: OnMarkerEventHandler?
-
     init(mapView: MKMapView?, markerManager: MarkerManager<MKPointAnnotation>) {
         self.mapView = mapView
         self.markerManager = markerManager
+        super.init()
     }
 
     deinit {
@@ -46,7 +35,7 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         markerAnimationRunners.removeAll()
     }
 
-    func onAdd(data: [MarkerOverlayAddParams]) async -> [MKPointAnnotation?] {
+    override func onAdd(data: [MarkerOverlayAddParams]) async -> [MKPointAnnotation?] {
         guard let mapView else { return [] }
         MCLog.marker("MapKitMarkerRenderer.onAdd count=\(data.count)")
         return data.map { params in
@@ -59,7 +48,7 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         }
     }
 
-    func onChange(data: [MarkerOverlayChangeParams<MKPointAnnotation>]) async -> [MKPointAnnotation?] {
+    override func onChange(data: [MarkerOverlayChangeParams<MKPointAnnotation>]) async -> [MKPointAnnotation?] {
         if !data.isEmpty { MCLog.marker("MapKitMarkerRenderer.onChange count=\(data.count)") }
         let now = CACurrentMediaTime()
         if now - lastChangeBatchTime < Self.minAnimationUpdateInterval {
@@ -71,7 +60,7 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         return applyChangeParams(data)
     }
 
-    func onRemove(data: [MarkerEntity<MKPointAnnotation>]) async {
+    override func onRemove(data: [MarkerEntity<MKPointAnnotation>]) async {
         guard let mapView else { return }
         for entity in data {
             markerAnimationRunners[entity.state.id]?.stop()
@@ -83,7 +72,7 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         }
     }
 
-    func onAnimate(entity: MarkerEntity<MKPointAnnotation>) async {
+    override func onAnimate(entity: MarkerEntity<MKPointAnnotation>) async {
         guard markerAnimationRunners[entity.state.id] == nil else { return }
         guard let animation = entity.state.getAnimation() else { return }
 
@@ -114,34 +103,12 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         // Projection-independent, so rotated/tilted cameras stay correct. The
         // annotation view stays hidden (alpha 0, set for pending animations)
         // and is revealed at the target when the overlay finishes.
-        if let overlay = animationOverlay {
-            let target = CLLocationCoordinate2D(
+        if animationOverlay != nil {
+            annotation.coordinate = CLLocationCoordinate2D(
                 latitude: entity.state.position.latitude,
                 longitude: entity.state.position.longitude
             )
-            annotation.coordinate = target
-            animateStartListener?(entity.state)
-            let icon = (entity.state.icon ?? DefaultMarkerIcon()).toBitmapIcon()
-            let id = entity.state.id
-            animationRuns.play(
-                on: overlay,
-                state: entity.state,
-                icon: icon,
-                animation: animation,
-                duration: duration,
-                hide: { mapView.view(for: annotation)?.alpha = 0 },
-                show: { [weak self] in
-                    // The annotation registered now: the controller may have replaced it.
-                    guard let self, let current = self.markerManager.getEntity(id),
-                          let annotation = current.marker else { return }
-                    annotation.coordinate = CLLocationCoordinate2D(
-                        latitude: current.state.position.latitude,
-                        longitude: current.state.position.longitude
-                    )
-                    self.mapView?.view(for: annotation)?.alpha = 1
-                },
-                ended: { [weak self] in self?.animateEndListener?(entity.state) }
-            )
+            animateOnOverlay(entity: entity)
             return
         }
 
@@ -278,12 +245,24 @@ final class MapKitMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         animateEndListener?(entity.state)
     }
 
-    func onPostProcess() async {
+    /// Shown again where the state now is.
+    override func setMarkerVisible(_ entity: MarkerEntity<MKPointAnnotation>, visible: Bool) {
+        guard let annotation = entity.marker else { return }
+        if visible {
+            annotation.coordinate = CLLocationCoordinate2D(
+                latitude: entity.state.position.latitude,
+                longitude: entity.state.position.longitude
+            )
+        }
+        mapView?.view(for: annotation)?.alpha = visible ? 1 : 0
+    }
+
+    override func onPostProcess() async {
         // No-op: MapKit applies changes directly on each annotation.
         _ = markerManager
     }
 
-    func unbind() {
+    override func unbind() {
         markerAnimationRunners.values.forEach { $0.stop() }
         markerAnimationRunners.removeAll()
         pendingChangeTask?.cancel()
